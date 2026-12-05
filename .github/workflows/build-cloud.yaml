@@ -89,10 +89,11 @@ jobs:
 
       - name: Install Android SDK
         run: |
-          export ANDROID_HOME=/usr/lib/android-sdk
-          export PATH=$PATH:$ANDROID_HOME/cmdline-tools/latest/bin
-          yes | sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
           echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
+          echo "SDK path: $ANDROID_HOME"
+          ls $ANDROID_HOME/cmdline-tools/
+          export PATH=$PATH:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/tools/bin
+          yes | sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
           echo "ANDROID_NDK=$(ls -d $ANDROID_HOME/ndk/26.1.10909125)" >> $GITHUB_ENV
 
       - name: Setup Flutter
