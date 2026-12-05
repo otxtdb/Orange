@@ -24,6 +24,7 @@ jobs:
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
+          flutter-version: '3.32.0'
           channel: 'stable'
           cache: true
 
@@ -81,17 +82,15 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Setup NDK
+      - name: Install Android SDK
         run: |
-          sdkmanager --install "ndk;25.1.8937393" "cmake;3.22.1"
-          echo "ANDROID_NDK=$(ls -d $ANDROID_HOME/ndk/25.1.8937393 2>/dev/null || ls -d $ANDROID_SDK_ROOT/ndk/25.1.8937393)" >> $GITHUB_ENV
+          echo "y" | sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
+          echo "ANDROID_NDK=$(ls -d $ANDROID_HOME/ndk/26.1.10909125)" >> $GITHUB_ENV
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
+          flutter-version: '3.32.0'
           channel: 'stable'
           cache: true
 
@@ -135,6 +134,7 @@ jobs:
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
+          flutter-version: '3.32.0'
           channel: 'stable'
           cache: true
 
