@@ -39,6 +39,11 @@ jobs:
           chmod +x appimagetool
           sudo mv appimagetool /usr/local/bin/
 
+      - name: Prepare Assets
+        run: |
+          cp assets/config/xboard.config.example.yaml assets/config/xboard.config.yaml
+          cp assets/config/remote.config.example.json assets/config/remote.config.json 2>/dev/null || true
+
       - name: Get Flutter Dependencies
         run: flutter pub get
 
@@ -84,7 +89,10 @@ jobs:
 
       - name: Install Android SDK
         run: |
-          echo "y" | sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
+          export ANDROID_HOME=/usr/lib/android-sdk
+          export PATH=$PATH:$ANDROID_HOME/cmdline-tools/latest/bin
+          yes | sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
           echo "ANDROID_NDK=$(ls -d $ANDROID_HOME/ndk/26.1.10909125)" >> $GITHUB_ENV
 
       - name: Setup Flutter
@@ -93,6 +101,11 @@ jobs:
           flutter-version: '3.32.0'
           channel: 'stable'
           cache: true
+
+      - name: Prepare Assets
+        run: |
+          cp assets/config/xboard.config.example.yaml assets/config/xboard.config.yaml
+          cp assets/config/remote.config.example.json assets/config/remote.config.json 2>/dev/null || true
 
       - name: Get Flutter Dependencies
         run: flutter pub get
@@ -145,6 +158,12 @@ jobs:
 
       - name: Install Inno Setup
         run: choco install innosetup -y --no-progress
+
+      - name: Prepare Assets
+        shell: bash
+        run: |
+          cp assets/config/xboard.config.example.yaml assets/config/xboard.config.yaml
+          cp assets/config/remote.config.example.json assets/config/remote.config.json 2>/dev/null || true
 
       - name: Get Flutter Dependencies
         run: flutter pub get
