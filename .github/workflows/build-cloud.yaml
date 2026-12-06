@@ -230,6 +230,75 @@ jobs:
           path: ./dist
           overwrite: true
 
+  build-linux-arm64:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup QEMU (arm64 cross-compile)
+        run: |
+          sudo apt update -y
+          sudo apt install -y qemu-user-static binfmt-support
+          docker run --rm --privileged multiarch/qemu-user-static --reset -p yes
+
+      - name: Setup Go (arm64 cross-compile)
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.21'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.32.0'
+          channel: 'stable'
+          cache: true
+
+      - name: Install Linux Dependencies (arm64)
+        run: |
+          sudo apt update -y
+          sudo apt install -y ninja-build libgtk-3-dev \
+            libayatana-appindicator3-dev libkeybinder-3.0-dev \
+            gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
+
+      - name: Prepare Assets
+        run: |
+          cp assets/config/xboard.config.example.yaml assets/config/xboard.config.yaml
+          cp assets/config/remote.config.example.json assets/config/remote.config.json 2>/dev/null || true
+
+      - name: Get Flutter Dependencies
+        run: flutter pub get
+
+      - name: Generate SDK Code
+        run: |
+          cd lib/sdk/flutter_xboard_sdk
+          flutter pub get
+          dart run build_runner build --delete-conflicting-outputs
+          cd ../../../
+
+      - name: Generate Main Project Code
+        run: dart run build_runner build --delete-conflicting-outputs
+
+      - name: Build Linux arm64 (deb only, no AppImage)
+        env:
+          CC_aarch64_linux_gnu: gcc-aarch64-linux-gnu
+          CXX_aarch64_linux_gnu: g++-aarch64-linux-gnu
+        run: |
+          # QEMU binfmt for arm64 Go cross-compile
+          sudo update-binfmts --enable qemu-aarch64
+          # Build core with GOARCH=arm64 (setup.dart handles this)
+          dart setup.dart linux --arch arm64 --env stable
+
+      - name: Upload Linux arm64 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: orange-linux-arm64
+          path: ./dist
+          overwrite: true
+
   build-macos:
     runs-on: macos-latest
     steps:
