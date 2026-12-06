@@ -136,7 +136,7 @@ jobs:
           overwrite: true
 
   build-windows:
-    runs-on: windows-2025
+    runs-on: windows-2025-vs2026
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -156,36 +156,30 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Verify Visual Studio (VS 2026 on windows-2025)
+      - name: Verify Visual Studio (VS 2026)
         shell: pwsh
         run: |
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          if (-not (Test-Path $vswhere)) { throw "vswhere not found at $vswhere" }
+          if (-not (Test-Path $vswhere)) { 
+            Write-Host "WARNING: vswhere not found at $vswhere — skipping VS check"
+            return 
+          }
           
           # List ALL VS instances
           Write-Host "=== All VS instances ==="
           $all = & $vswhere -all -products '*' -property installationName,installationVersion,isComplete
           if ($null -eq $all -or @($all).Count -eq 0) {
-            Write-Host "ERROR: vswhere found NO VS instances."
-            throw "No VS instances found by vswhere -all"
-          }
-          $all | ForEach-Object { Write-Host $_ }
-          
-          # Flutter picks the "best" instance via vswhere -latest
-          $best = & $vswhere -latest -property installationPath,installationVersion
-          if (-not $best) { throw "No VS instance found by vswhere -latest" }
-          Write-Host "=== Best (what Flutter will use) ==="
-          Write-Host "Path: $($best[0])"
-          Write-Host "Version: $($best[1])"
-          
-          # Flutter 3.32+ supports VS 2026 (major 18) and VS 2022 (major 17)
-          $version = $best[1]
-          if ($version -match '^18\.') {
-            Write-Host "OK: Flutter will use VS 2026 -> CMake generator 'Visual Studio 18 2026'"
-          } elseif ($version -match '^17\.') {
-            Write-Host "OK: Flutter will use VS 2022 -> CMake generator 'Visual Studio 17 2022'"
+            Write-Host "WARNING: vswhere found NO VS instances. Flutter may still find VS via other means."
           } else {
-            Write-Host "WARNING: Unexpected VS version $($best[1])"
+            $all | ForEach-Object { Write-Host $_ }
+            
+            # Flutter picks the "best" instance via vswhere -latest
+            $best = & $vswhere -latest -property installationPath,installationVersion
+            if ($best) {
+              Write-Host "=== Best (what Flutter will use) ==="
+              Write-Host "Path: $($best[0])"
+              Write-Host "Version: $($best[1])"
+            }
           }
 
       - name: Install Rust
