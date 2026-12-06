@@ -161,10 +161,20 @@ jobs:
         run: |
           # Flutter 3.32.0 requires "Visual Studio 16 2019" CMake generator
           # windows-latest only has VS 2022, so install VS 2019 Build Tools via winget
-          Write-Host "Installing VS 2019 Build Tools via winget..."
+          Write-Host "Installing VS 2019 Build Tools + VC++ tools via winget..."
           winget install Microsoft.VisualStudio.2019.BuildTools --accept-source-agreements --accept-package-agreements
           if ($LASTEXITCODE -ne 0) { throw "winget install failed with exit code $LASTEXITCODE" }
-          Write-Host "VS 2019 Build Tools installed successfully"
+          # Install C++ build tools component (MSVC compiler + Windows SDK)
+          winget install Microsoft.VisualStudio.2019.Component.VC.Tools.x86.x64 --accept-source-agreements --accept-package-agreements
+          if ($LASTEXITCODE -ne 0) { Write-Host "Warning: VC tools component may already be included" }
+          # Verify installation with vswhere
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          if (Test-Path $vswhere) {
+            $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+            Write-Host "VS 2019 found at: $vsPath"
+          } else {
+            throw "vswhere.exe not found - VS 2019 installation may have failed"
+          }
 
       - name: Install Rust
         run: |
