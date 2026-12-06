@@ -160,15 +160,10 @@ jobs:
         shell: pwsh
         run: |
           # Flutter 3.32.0 requires "Visual Studio 16 2019" CMake generator
-          # windows-latest only has VS 2022, so install VS 2019 Build Tools
-          Write-Host "Downloading VS 2019 Build Tools installer (v16.11.63)..."
-          $url = "https://download.visualstudio.microsoft.com/download/pr/9dacffc2-1f48-4c30-82da-123d3fe0e842/e9479dc67e41704f99dfcf3878df5b0a6da4377218103df9226ea6a96c13a1dc/vs_BuildTools.exe"
-          Invoke-WebRequest -Uri $url -OutFile "$env:TEMP\vs_buildtools.exe" -UseBasicParsing
-          Write-Host "Downloaded: $((Get-Item "$env:TEMP\vs_buildtools.exe").Length) bytes"
-          & "$env:TEMP\vs_buildtools.exe" --quiet --wait --norestart --nocache `
-            --add Microsoft.VisualStudio.Workload.NativeDesktop `
-            --includeRecommended
-          if ($LASTEXITCODE -ne 0) { throw "VS Build Tools install failed with exit code $LASTEXITCODE" }
+          # windows-latest only has VS 2022, so install VS 2019 Build Tools via winget
+          Write-Host "Installing VS 2019 Build Tools via winget..."
+          winget install Microsoft.VisualStudio.2019.BuildTools --accept-source-agreements --accept-package-agreements
+          if ($LASTEXITCODE -ne 0) { throw "winget install failed with exit code $LASTEXITCODE" }
           Write-Host "VS 2019 Build Tools installed successfully"
 
       - name: Install Rust
