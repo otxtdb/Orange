@@ -24,7 +24,7 @@ jobs:
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.32.0'
+          flutter-version: '3.38.0'
           channel: 'stable'
           cache: true
 
@@ -103,7 +103,7 @@ jobs:
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.32.0'
+          flutter-version: '3.38.0'
           channel: 'stable'
           cache: true
 
@@ -152,7 +152,7 @@ jobs:
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.32.0'
+          flutter-version: '3.38.0'
           channel: 'stable'
           cache: true
 
@@ -218,7 +218,7 @@ jobs:
       - name: Build Windows (native)
         shell: pwsh
         run: |
-          # No CMake patch needed — Flutter auto-detects VS 2022 via vswhere
+          # Flutter 3.38+ auto-detects VS 2026 on windows-2025 via vswhere
           flutter build windows --release
           if ($LASTEXITCODE -ne 0) { throw "flutter build windows failed with exit code $LASTEXITCODE" }
           
@@ -257,7 +257,7 @@ jobs:
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.32.0'
+          flutter-version: '3.38.0'
           channel: 'stable'
           cache: true
 
@@ -320,7 +320,7 @@ jobs:
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.32.0'
+          flutter-version: '3.38.0'
           channel: 'stable'
           cache: true
 
