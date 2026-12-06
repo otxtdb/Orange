@@ -207,9 +207,62 @@ jobs:
       - name: Generate Main Project Code
         run: dart run build_runner build --delete-conflicting-outputs
 
-      - name: Build Windows amd64
-        shell: bash
-        run: dart setup.dart windows --arch amd64 --env stable
+      - name: Build Windows (MSBuild, bypass CMake generator)
+        shell: pwsh
+        run: |
+          # Flutter's CMake generator hardcodes "Visual Studio 16 2019" which isn't on windows-latest.
+          # Workaround: let flutter generate the build files (CMake configure may fail),
+          # then use MSBuild directly to compile the generated .sln/.vcxproj with VS 2022.
+          
+          Write-Host "=== Step 1: Flutter pub get ==="
+          flutter pub get
+          
+          Write-Host "=== Step 2: Generate Windows build files (CMake may fail, that's OK) ==="
+          try {
+            flutter build windows --release 2>&1 | Tee-Object -FilePath flutter_build.log
+          } catch {
+            Write-Host "flutter build windows failed (expected), continuing with MSBuild..."
+          }
+          
+          # Check if .sln was generated despite CMake error
+          $slnFile = Get-ChildItem -Path "build/windows" -Recurse -Filter "*.sln" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $slnFile) {
+            $slnFile = Get-ChildItem -Path "windows" -Recurse -Filter "*.sln" -ErrorAction SilentlyContinue | Select-Object -First 1
+          }
+          
+          if ($slnFile) {
+            Write-Host "=== Step 3: MSBuild compile ==="
+            Write-Host "Solution: $($slnFile.FullName)"
+            
+            $vsPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+            if (-not $vsPath) { throw "VS 2022 not found" }
+            $msbuild = Join-Path $vsPath "MSBuild\Current\Bin\MSBuild.exe"
+            Write-Host "MSBuild: $msbuild"
+            
+            & $msbuild $slnFile.FullName /p:Configuration=Release /p:Platform=x64 /m /v:minimal
+            if ($LASTEXITCODE -ne 0) { throw "MSBuild failed with exit code $LASTEXITCODE" }
+            
+            $exe = Get-ChildItem -Path "build/windows" -Recurse -Filter "*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($exe) {
+              Write-Host "=== Step 4: Package to dist ==="
+              New-Item -ItemType Directory -Force -Path "dist"
+              $outputDir = Join-Path "dist" "Orange-Windows-x64"
+              New-Item -ItemType Directory -Force -Path $outputDir
+              $runnerDir = Split-Path $exe.FullName
+              Copy-Item -Path (Join-Path $runnerDir "*") -Destination $outputDir -Recurse -Force
+              Write-Host "Packaged: $(Get-ChildItem $outputDir | Measure-Object | Select-Object -ExpandProperty Count) files"
+            } else {
+              throw "No .exe found after MSBuild"
+            }
+          } else {
+            Write-Host "=== No .sln found, trying flutter build windows ==="
+            flutter build windows --release
+            if ($LASTEXITCODE -ne 0) { throw "flutter build windows failed" }
+            New-Item -ItemType Directory -Force -Path "dist"
+            $outputDir = Join-Path "dist" "Orange-Windows-x64"
+            New-Item -ItemType Directory -Force -Path $outputDir
+            Copy-Item -Path "build/windows/x64/runner/Release/*" -Destination $outputDir -Recurse -Force
+          }
 
       - name: Upload Windows Artifact
         uses: actions/upload-artifact@v4
