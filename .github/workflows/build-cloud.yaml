@@ -136,7 +136,7 @@ jobs:
           overwrite: true
 
   build-windows:
-    runs-on: windows-latest
+    runs-on: windows-2022
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -149,6 +149,9 @@ jobs:
         with:
           go-version: '1.21'
 
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
@@ -156,28 +159,29 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Patch Flutter CMake generator (VS 2019 -> VS 2022)
+      - name: Verify VS 2022 (not VS 2019)
         shell: pwsh
         run: |
-          # Flutter 3.32.0 hardcodes "Visual Studio 16 2019" CMake generator,
-          # but windows-latest only has VS 2022. Patch the SDK to use VS 2022.
-          $flutterRoot = (Get-Command flutter).Source | Split-Path -Parent | Split-Path -Parent
-          $buildWindows = Join-Path $flutterRoot "packages/flutter_tools/lib/src/windows/build_windows.dart"
-          if (Test-Path $buildWindows) {
-            $content = Get-Content $buildWindows -Raw
-            if ($content -match 'Visual Studio 16 2019') {
-              $content = $content -replace 'Visual Studio 16 2019', 'Visual Studio 17 2022'
-              Set-Content $buildWindows $content -NoNewline
-              Write-Host "Patched: Visual Studio 16 2019 -> Visual Studio 17 2022"
-            } else {
-              Write-Host "Pattern not found, checking for alternative..."
-              # Try to find the actual generator string
-              Select-String -Path $buildWindows -Pattern 'Visual Studio' | ForEach-Object { Write-Host $_.Line.Trim() }
-            }
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          if (-not (Test-Path $vswhere)) { throw "vswhere not found" }
+          
+          # List ALL VS instances to confirm which one Flutter will pick
+          Write-Host "=== All VS instances ==="
+          & $vswhere -all -products '*' -property installationName,installationVersion,isComplete | ForEach-Object { Write-Host $_ }
+          
+          # Flutter picks the "best" instance via vswhere -latest
+          $best = & $vswhere -latest -property installationPath,installationVersion
+          if (-not $best) { throw "No VS instance found by vswhere -latest" }
+          Write-Host "=== Best (what Flutter will use) ==="
+          Write-Host "Path: $($best[0])"
+          Write-Host "Version: $($best[1])"
+          
+          # Verify it's VS 2022 (major version 17)
+          $version = $best[1]
+          if ($version -notmatch '^17\.') {
+            Write-Host "WARNING: Flutter will use VS $($best[1]), not VS 2022. CMake generator may be wrong."
           } else {
-            Write-Host "WARNING: build_windows.dart not found at $buildWindows"
-            # Try to locate it
-            Get-ChildItem -Path $flutterRoot -Recurse -Filter "build_windows.dart" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_.FullName }
+            Write-Host "OK: Flutter will use VS 2022 -> CMake generator 'Visual Studio 17 2022'"
           }
 
       - name: Install Rust
@@ -207,91 +211,17 @@ jobs:
       - name: Generate Main Project Code
         run: dart run build_runner build --delete-conflicting-outputs
 
-      - name: Build Windows (CMake cache patch + MSBuild)
+      - name: Build Windows (native)
         shell: pwsh
         run: |
-          # Flutter 3.32.0 CMake generator hardcodes "Visual Studio 16 2019" dynamically.
-          # Strategy: use --config-only to generate build files, patch CMakeCache.txt,
-          # then run MSBuild directly with VS 2022.
+          # No CMake patch needed — Flutter auto-detects VS 2022 via vswhere
+          flutter build windows --release
+          if ($LASTEXITCODE -ne 0) { throw "flutter build windows failed with exit code $LASTEXITCODE" }
           
-          Write-Host "=== Step 1: Generate Windows build files only ==="
-          flutter build windows --release --config-only 2>&1 | Tee-Object -FilePath flutter_config.log
-          if ($LASTEXITCODE -ne 0) {
-            Write-Host "config-only failed, trying without flag..."
-            # Fallback: run full build and let it fail at CMake stage (still generates files)
-            flutter build windows --release 2>&1 | Out-Null
-          }
-          
-          # Find the CMakeCache.txt in the build directory
-          $cacheFile = Get-ChildItem -Path "build/windows" -Recurse -Filter "CMakeCache.txt" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $cacheFile) {
-            # Also check windows/runner and other locations
-            $cacheFile = Get-ChildItem -Path "." -Recurse -Filter "CMakeCache.txt" -Depth 5 -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "windows" } | Select-Object -First 1
-          }
-          
-          if ($cacheFile) {
-            Write-Host "=== Step 2: Patch CMakeCache.txt ==="
-            Write-Host "Cache: $($cacheFile.FullName)"
-            $content = Get-Content $cacheFile.FullName -Raw
-            
-            # Show current generator
-            $genLine = ($content -split "`n") | Where-Object { $_ -match "CMAKE_GENERATOR:" }
-            Write-Host "Current: $genLine"
-            
-            # Replace VS 2019 with VS 2022
-            $content = $content -replace 'Visual Studio 16 2019', 'Visual Studio 17 2022'
-            $content = $content -replace 'CMAKE_GENERATOR_PLATFORM:UNDEFINED=x64', 'CMAKE_GENERATOR_PLATFORM:UNDEFINED=x64'
-            Set-Content $cacheFile.FullName $content -NoNewline
-            
-            # Verify patch
-            $genLine2 = ((Get-Content $cacheFile.FullName -Raw) -split "`n") | Where-Object { $_ -match "CMAKE_GENERATOR:" }
-            Write-Host "Patched: $genLine2"
-            
-            # Find the .sln file
-            $buildDir = Split-Path $cacheFile.FullName
-            $slnFile = Get-ChildItem -Path $buildDir -Recurse -Filter "*.sln" -ErrorAction SilentlyContinue | Select-Object -First 1
-            if (-not $slnFile) {
-              $slnFile = Get-ChildItem -Path "." -Recurse -Filter "*.sln" -Depth 5 -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "windows" } | Select-Object -First 1
-            }
-            
-            if ($slnFile) {
-              Write-Host "=== Step 3: MSBuild compile ==="
-              Write-Host "Solution: $($slnFile.FullName)"
-              
-              $vsPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
-              if (-not $vsPath) { throw "VS 2022 not found" }
-              $msbuild = Join-Path $vsPath "MSBuild\Current\Bin\MSBuild.exe"
-              Write-Host "MSBuild: $msbuild"
-              
-              & $msbuild $slnFile.FullName /p:Configuration=Release /p:Platform=x64 /m /v:minimal
-              if ($LASTEXITCODE -ne 0) { throw "MSBuild failed with exit code $LASTEXITCODE" }
-              
-              # Find the output exe
-              $exe = Get-ChildItem -Path $buildDir -Recurse -Filter "*.exe" -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne "flutter_assets.exe" } | Select-Object -First 1
-              if (-not $exe) {
-                $exe = Get-ChildItem -Path "build/windows" -Recurse -Filter "*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-              }
-              
-              if ($exe) {
-                Write-Host "=== Step 4: Package to dist ==="
-                New-Item -ItemType Directory -Force -Path "dist"
-                $outputDir = Join-Path "dist" "Orange-Windows-x64"
-                New-Item -ItemType Directory -Force -Path $outputDir
-                $runnerDir = Split-Path $exe.FullName
-                Copy-Item -Path (Join-Path $runnerDir "*") -Destination $outputDir -Recurse -Force
-                Write-Host "Packaged: $(Get-ChildItem $outputDir | Measure-Object | Select-Object -ExpandProperty Count) files"
-              } else {
-                throw "No .exe found after MSBuild"
-              }
-            } else {
-              throw "No .sln found after CMake config"
-            }
-          } else {
-            Write-Host "ERROR: CMakeCache.txt not found. CMake configure likely failed before generating files."
-            Write-Host "=== flutter_config.log ==="
-            Get-Content flutter_config.log -ErrorAction SilentlyContinue | Select-Object -Last 30
-            throw "CMake configure failed - no build files generated"
-          }
+          # Package to dist
+          New-Item -ItemType Directory -Force -Path "dist\Orange-Windows-x64"
+          Copy-Item -Path "build\windows\x64\runner\Release\*" -Destination "dist\Orange-Windows-x64\" -Recurse -Force
+          Write-Host "Packaged: $(Get-ChildItem 'dist\Orange-Windows-x64' | Measure-Object | Select-Object -ExpandProperty Count) files"
 
       - name: Upload Windows Artifact
         uses: actions/upload-artifact@v4
