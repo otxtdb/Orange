@@ -207,61 +207,90 @@ jobs:
       - name: Generate Main Project Code
         run: dart run build_runner build --delete-conflicting-outputs
 
-      - name: Build Windows (MSBuild, bypass CMake generator)
+      - name: Build Windows (CMake cache patch + MSBuild)
         shell: pwsh
         run: |
-          # Flutter's CMake generator hardcodes "Visual Studio 16 2019" which isn't on windows-latest.
-          # Workaround: let flutter generate the build files (CMake configure may fail),
-          # then use MSBuild directly to compile the generated .sln/.vcxproj with VS 2022.
+          # Flutter 3.32.0 CMake generator hardcodes "Visual Studio 16 2019" dynamically.
+          # Strategy: use --config-only to generate build files, patch CMakeCache.txt,
+          # then run MSBuild directly with VS 2022.
           
-          Write-Host "=== Step 1: Flutter pub get ==="
-          flutter pub get
-          
-          Write-Host "=== Step 2: Generate Windows build files (CMake may fail, that's OK) ==="
-          try {
-            flutter build windows --release 2>&1 | Tee-Object -FilePath flutter_build.log
-          } catch {
-            Write-Host "flutter build windows failed (expected), continuing with MSBuild..."
+          Write-Host "=== Step 1: Generate Windows build files only ==="
+          flutter build windows --release --config-only 2>&1 | Tee-Object -FilePath flutter_config.log
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "config-only failed, trying without flag..."
+            # Fallback: run full build and let it fail at CMake stage (still generates files)
+            flutter build windows --release 2>&1 | Out-Null
           }
           
-          # Check if .sln was generated despite CMake error
-          $slnFile = Get-ChildItem -Path "build/windows" -Recurse -Filter "*.sln" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $slnFile) {
-            $slnFile = Get-ChildItem -Path "windows" -Recurse -Filter "*.sln" -ErrorAction SilentlyContinue | Select-Object -First 1
+          # Find the CMakeCache.txt in the build directory
+          $cacheFile = Get-ChildItem -Path "build/windows" -Recurse -Filter "CMakeCache.txt" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $cacheFile) {
+            # Also check windows/runner and other locations
+            $cacheFile = Get-ChildItem -Path "." -Recurse -Filter "CMakeCache.txt" -Depth 5 -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "windows" } | Select-Object -First 1
           }
           
-          if ($slnFile) {
-            Write-Host "=== Step 3: MSBuild compile ==="
-            Write-Host "Solution: $($slnFile.FullName)"
+          if ($cacheFile) {
+            Write-Host "=== Step 2: Patch CMakeCache.txt ==="
+            Write-Host "Cache: $($cacheFile.FullName)"
+            $content = Get-Content $cacheFile.FullName -Raw
             
-            $vsPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
-            if (-not $vsPath) { throw "VS 2022 not found" }
-            $msbuild = Join-Path $vsPath "MSBuild\Current\Bin\MSBuild.exe"
-            Write-Host "MSBuild: $msbuild"
+            # Show current generator
+            $genLine = ($content -split "`n") | Where-Object { $_ -match "CMAKE_GENERATOR:" }
+            Write-Host "Current: $genLine"
             
-            & $msbuild $slnFile.FullName /p:Configuration=Release /p:Platform=x64 /m /v:minimal
-            if ($LASTEXITCODE -ne 0) { throw "MSBuild failed with exit code $LASTEXITCODE" }
+            # Replace VS 2019 with VS 2022
+            $content = $content -replace 'Visual Studio 16 2019', 'Visual Studio 17 2022'
+            $content = $content -replace 'CMAKE_GENERATOR_PLATFORM:UNDEFINED=x64', 'CMAKE_GENERATOR_PLATFORM:UNDEFINED=x64'
+            Set-Content $cacheFile.FullName $content -NoNewline
             
-            $exe = Get-ChildItem -Path "build/windows" -Recurse -Filter "*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-            if ($exe) {
-              Write-Host "=== Step 4: Package to dist ==="
-              New-Item -ItemType Directory -Force -Path "dist"
-              $outputDir = Join-Path "dist" "Orange-Windows-x64"
-              New-Item -ItemType Directory -Force -Path $outputDir
-              $runnerDir = Split-Path $exe.FullName
-              Copy-Item -Path (Join-Path $runnerDir "*") -Destination $outputDir -Recurse -Force
-              Write-Host "Packaged: $(Get-ChildItem $outputDir | Measure-Object | Select-Object -ExpandProperty Count) files"
+            # Verify patch
+            $genLine2 = ((Get-Content $cacheFile.FullName -Raw) -split "`n") | Where-Object { $_ -match "CMAKE_GENERATOR:" }
+            Write-Host "Patched: $genLine2"
+            
+            # Find the .sln file
+            $buildDir = Split-Path $cacheFile.FullName
+            $slnFile = Get-ChildItem -Path $buildDir -Recurse -Filter "*.sln" -ErrorAction SilentlyContinue | Select-Object -First 1
+            if (-not $slnFile) {
+              $slnFile = Get-ChildItem -Path "." -Recurse -Filter "*.sln" -Depth 5 -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "windows" } | Select-Object -First 1
+            }
+            
+            if ($slnFile) {
+              Write-Host "=== Step 3: MSBuild compile ==="
+              Write-Host "Solution: $($slnFile.FullName)"
+              
+              $vsPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+              if (-not $vsPath) { throw "VS 2022 not found" }
+              $msbuild = Join-Path $vsPath "MSBuild\Current\Bin\MSBuild.exe"
+              Write-Host "MSBuild: $msbuild"
+              
+              & $msbuild $slnFile.FullName /p:Configuration=Release /p:Platform=x64 /m /v:minimal
+              if ($LASTEXITCODE -ne 0) { throw "MSBuild failed with exit code $LASTEXITCODE" }
+              
+              # Find the output exe
+              $exe = Get-ChildItem -Path $buildDir -Recurse -Filter "*.exe" -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne "flutter_assets.exe" } | Select-Object -First 1
+              if (-not $exe) {
+                $exe = Get-ChildItem -Path "build/windows" -Recurse -Filter "*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+              }
+              
+              if ($exe) {
+                Write-Host "=== Step 4: Package to dist ==="
+                New-Item -ItemType Directory -Force -Path "dist"
+                $outputDir = Join-Path "dist" "Orange-Windows-x64"
+                New-Item -ItemType Directory -Force -Path $outputDir
+                $runnerDir = Split-Path $exe.FullName
+                Copy-Item -Path (Join-Path $runnerDir "*") -Destination $outputDir -Recurse -Force
+                Write-Host "Packaged: $(Get-ChildItem $outputDir | Measure-Object | Select-Object -ExpandProperty Count) files"
+              } else {
+                throw "No .exe found after MSBuild"
+              }
             } else {
-              throw "No .exe found after MSBuild"
+              throw "No .sln found after CMake config"
             }
           } else {
-            Write-Host "=== No .sln found, trying flutter build windows ==="
-            flutter build windows --release
-            if ($LASTEXITCODE -ne 0) { throw "flutter build windows failed" }
-            New-Item -ItemType Directory -Force -Path "dist"
-            $outputDir = Join-Path "dist" "Orange-Windows-x64"
-            New-Item -ItemType Directory -Force -Path $outputDir
-            Copy-Item -Path "build/windows/x64/runner/Release/*" -Destination $outputDir -Recurse -Force
+            Write-Host "ERROR: CMakeCache.txt not found. CMake configure likely failed before generating files."
+            Write-Host "=== flutter_config.log ==="
+            Get-Content flutter_config.log -ErrorAction SilentlyContinue | Select-Object -Last 30
+            throw "CMake configure failed - no build files generated"
           }
 
       - name: Upload Windows Artifact
