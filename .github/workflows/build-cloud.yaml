@@ -156,20 +156,17 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Verify VS 2022 (not VS 2019)
+      - name: Verify Visual Studio (VS 2026 on windows-2025)
         shell: pwsh
         run: |
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           if (-not (Test-Path $vswhere)) { throw "vswhere not found at $vswhere" }
           
-          # List ALL VS instances to confirm which one Flutter will pick
+          # List ALL VS instances
           Write-Host "=== All VS instances ==="
           $all = & $vswhere -all -products '*' -property installationName,installationVersion,isComplete
           if ($null -eq $all -or @($all).Count -eq 0) {
-            Write-Host "ERROR: vswhere found NO VS instances. Runner may be misconfigured."
-            # Try with explicit path
-            Write-Host "Trying direct path..."
-            & "${env:ProgramFiles}\Microsoft Visual Studio\2022\Enterprise\Common7\IDE\devenv.com" /version 2>&1 | Out-Null
+            Write-Host "ERROR: vswhere found NO VS instances."
             throw "No VS instances found by vswhere -all"
           }
           $all | ForEach-Object { Write-Host $_ }
@@ -181,12 +178,14 @@ jobs:
           Write-Host "Path: $($best[0])"
           Write-Host "Version: $($best[1])"
           
-          # Verify it's VS 2022 (major version 17)
+          # Flutter 3.32+ supports VS 2026 (major 18) and VS 2022 (major 17)
           $version = $best[1]
-          if ($version -notmatch '^17\.') {
-            Write-Host "WARNING: Flutter will use VS $($best[1]), not VS 2022. CMake generator may be wrong."
-          } else {
+          if ($version -match '^18\.') {
+            Write-Host "OK: Flutter will use VS 2026 -> CMake generator 'Visual Studio 18 2026'"
+          } elseif ($version -match '^17\.') {
             Write-Host "OK: Flutter will use VS 2022 -> CMake generator 'Visual Studio 17 2022'"
+          } else {
+            Write-Host "WARNING: Unexpected VS version $($best[1])"
           }
 
       - name: Install Rust
