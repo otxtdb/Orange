@@ -195,6 +195,7 @@ jobs:
         run: |
           cp assets/config/xboard.config.example.yaml assets/config/xboard.config.yaml
           cp assets/config/remote.config.example.json assets/config/remote.config.json 2>/dev/null || true
+          mkdir -p assets/cer
 
       - name: Get Flutter Dependencies
         run: flutter pub get
