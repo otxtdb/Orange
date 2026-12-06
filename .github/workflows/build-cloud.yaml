@@ -210,6 +210,18 @@ jobs:
       - name: Generate Main Project Code
         run: dart run build_runner build --delete-conflicting-outputs
 
+      - name: Clean CMake Cache (prevent VS generator mismatch)
+        shell: pwsh
+        run: |
+          $buildDir = "build/windows"
+          if (Test-Path $buildDir) {
+            Remove-Item "$buildDir/CMakeCache.txt" -Force -ErrorAction SilentlyContinue
+            Remove-Item "$buildDir/CMakeFiles" -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-Item "$buildDir/*.cmake" -Force -ErrorAction SilentlyContinue
+            Remove-Item "$buildDir/cmake_install.cmake" -Force -ErrorAction SilentlyContinue
+            Write-Host "CMake cache cleared"
+          }
+
       - name: Build Windows (native)
         shell: pwsh
         run: |
