@@ -149,9 +149,6 @@ jobs:
         with:
           go-version: '1.21'
 
-      - name: Setup MSBuild
-        uses: microsoft/setup-msbuild@v2
-
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
@@ -163,11 +160,19 @@ jobs:
         shell: pwsh
         run: |
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          if (-not (Test-Path $vswhere)) { throw "vswhere not found" }
+          if (-not (Test-Path $vswhere)) { throw "vswhere not found at $vswhere" }
           
           # List ALL VS instances to confirm which one Flutter will pick
           Write-Host "=== All VS instances ==="
-          & $vswhere -all -products '*' -property installationName,installationVersion,isComplete | ForEach-Object { Write-Host $_ }
+          $all = & $vswhere -all -products '*' -property installationName,installationVersion,isComplete
+          if ($null -eq $all -or @($all).Count -eq 0) {
+            Write-Host "ERROR: vswhere found NO VS instances. Runner may be misconfigured."
+            # Try with explicit path
+            Write-Host "Trying direct path..."
+            & "${env:ProgramFiles}\Microsoft Visual Studio\2022\Enterprise\Common7\IDE\devenv.com" /version 2>&1 | Out-Null
+            throw "No VS instances found by vswhere -all"
+          }
+          $all | ForEach-Object { Write-Host $_ }
           
           # Flutter picks the "best" instance via vswhere -latest
           $best = & $vswhere -latest -property installationPath,installationVersion
