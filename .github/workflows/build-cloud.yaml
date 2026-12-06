@@ -136,7 +136,7 @@ jobs:
           overwrite: true
 
   build-windows:
-    runs-on: windows-2025-vs2026
+    runs-on: windows-2022
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -156,7 +156,7 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Verify Visual Studio (VS 2026)
+      - name: Verify Visual Studio (VS 2022)
         shell: pwsh
         run: |
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -169,7 +169,8 @@ jobs:
           Write-Host "=== All VS instances ==="
           $all = & $vswhere -all -products '*' -property installationName,installationVersion,isComplete
           if ($null -eq $all -or @($all).Count -eq 0) {
-            Write-Host "WARNING: vswhere found NO VS instances. Flutter may still find VS via other means."
+            Write-Host "ERROR: vswhere found NO VS instances."
+            exit 1
           } else {
             $all | ForEach-Object { Write-Host $_ }
             
@@ -179,6 +180,12 @@ jobs:
               Write-Host "=== Best (what Flutter will use) ==="
               Write-Host "Path: $($best[0])"
               Write-Host "Version: $($best[1])"
+              
+              # Verify it's VS 2022 (version 17.x)
+              $ver = $best[1]
+              if ($ver -notmatch '^17\.') {
+                Write-Host "WARNING: Expected VS 2022 (17.x), got $ver"
+              }
             }
           }
 
@@ -210,22 +217,10 @@ jobs:
       - name: Generate Main Project Code
         run: dart run build_runner build --delete-conflicting-outputs
 
-      - name: Clean CMake Cache (prevent VS generator mismatch)
-        shell: pwsh
-        run: |
-          $buildDir = "build/windows"
-          if (Test-Path $buildDir) {
-            Remove-Item "$buildDir/CMakeCache.txt" -Force -ErrorAction SilentlyContinue
-            Remove-Item "$buildDir/CMakeFiles" -Recurse -Force -ErrorAction SilentlyContinue
-            Remove-Item "$buildDir/*.cmake" -Force -ErrorAction SilentlyContinue
-            Remove-Item "$buildDir/cmake_install.cmake" -Force -ErrorAction SilentlyContinue
-            Write-Host "CMake cache cleared"
-          }
-
       - name: Build Windows (native)
         shell: pwsh
         run: |
-          # Flutter 3.38+ auto-detects VS 2026 on windows-2025 via vswhere
+          # Flutter auto-detects VS 2022 on windows-2022 via vswhere
           flutter build windows --release
           if ($LASTEXITCODE -ne 0) { throw "flutter build windows failed with exit code $LASTEXITCODE" }
           
