@@ -156,24 +156,28 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Install VS 2019 Build Tools (for Flutter CMake)
+      - name: Patch Flutter CMake generator (VS 2019 -> VS 2022)
         shell: pwsh
         run: |
-          # Flutter 3.32.0 requires "Visual Studio 16 2019" CMake generator
-          # windows-latest only has VS 2022, so install VS 2019 Build Tools via winget
-          Write-Host "Installing VS 2019 Build Tools + VC++ tools via winget..."
-          winget install Microsoft.VisualStudio.2019.BuildTools --accept-source-agreements --accept-package-agreements
-          if ($LASTEXITCODE -ne 0) { throw "winget install failed with exit code $LASTEXITCODE" }
-          # Install C++ build tools component (MSVC compiler + Windows SDK)
-          winget install Microsoft.VisualStudio.2019.Component.VC.Tools.x86.x64 --accept-source-agreements --accept-package-agreements
-          if ($LASTEXITCODE -ne 0) { Write-Host "Warning: VC tools component may already be included" }
-          # Verify installation with vswhere
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          if (Test-Path $vswhere) {
-            $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-            Write-Host "VS 2019 found at: $vsPath"
+          # Flutter 3.32.0 hardcodes "Visual Studio 16 2019" CMake generator,
+          # but windows-latest only has VS 2022. Patch the SDK to use VS 2022.
+          $flutterRoot = (Get-Command flutter).Source | Split-Path -Parent | Split-Path -Parent
+          $buildWindows = Join-Path $flutterRoot "packages/flutter_tools/lib/src/windows/build_windows.dart"
+          if (Test-Path $buildWindows) {
+            $content = Get-Content $buildWindows -Raw
+            if ($content -match 'Visual Studio 16 2019') {
+              $content = $content -replace 'Visual Studio 16 2019', 'Visual Studio 17 2022'
+              Set-Content $buildWindows $content -NoNewline
+              Write-Host "Patched: Visual Studio 16 2019 -> Visual Studio 17 2022"
+            } else {
+              Write-Host "Pattern not found, checking for alternative..."
+              # Try to find the actual generator string
+              Select-String -Path $buildWindows -Pattern 'Visual Studio' | ForEach-Object { Write-Host $_.Line.Trim() }
+            }
           } else {
-            throw "vswhere.exe not found - VS 2019 installation may have failed"
+            Write-Host "WARNING: build_windows.dart not found at $buildWindows"
+            # Try to locate it
+            Get-ChildItem -Path $flutterRoot -Recurse -Filter "build_windows.dart" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_.FullName }
           }
 
       - name: Install Rust
